@@ -2,6 +2,8 @@
 
 AI RAG-хаб поддержки: загрузите PDF-регламент, система найдёт релевантные фрагменты и ответит со ссылками на источники.
 
+**Live demo:** [smart-support-hub-two.vercel.app](https://smart-support-hub-two.vercel.app)
+
 [Русский](#русский) · [English](#english)
 
 ---
@@ -108,6 +110,8 @@ npm run dev
 
 ### Деплой
 
+Демо: [https://smart-support-hub-two.vercel.app](https://smart-support-hub-two.vercel.app)
+
 Проект готов к [Vercel](https://vercel.com). Добавьте те же переменные окружения и убедитесь, что SQL-функции есть на продовой БД. Загрузка PDF может занимать до 120 с — на бесплатном тарифе таймаут короче.
 
 ---
@@ -213,5 +217,7 @@ This is a **demo without auth**: `organizationId` is sent by the client. A publi
 Before production: add login, an organization allowlist, and host-level or Redis rate limits. The in-memory limiter is per serverless instance, not global.
 
 ### Deploy
+
+Demo: [https://smart-support-hub-two.vercel.app](https://smart-support-hub-two.vercel.app)
 
 Ready for [Vercel](https://vercel.com). Set the same environment variables and apply the SQL functions on the production database. PDF upload may take up to 120 seconds — the Hobby plan timeout is shorter.
