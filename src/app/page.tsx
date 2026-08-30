@@ -114,7 +114,7 @@ export default function HomePage() {
         <section className="md:col-span-1 bg-slate-800 p-6 rounded-2xl border border-slate-700 h-fit space-y-4 shadow-xl">
           <h2 className="text-xl font-bold text-indigo-400">База знаний</h2>
           <p className="text-slate-400 text-xs leading-relaxed">
-            Загрузите PDF-инструкцию или регламент. Система нарежет текст на чанки, сгенерирует векторы через Gemini и сохранит их в Supabase pgvector.
+            Загрузите PDF или DOCX инструкцию / регламент. Система нарежет текст на чанки, сгенерирует векторы через Gemini и сохранит их в Supabase pgvector.
           </p>
 
           <div className="space-y-2">
@@ -148,12 +148,12 @@ export default function HomePage() {
           <form onSubmit={handleFileUpload} className="space-y-4 pt-2">
             <div>
               <label className="block text-sm font-medium mb-2 text-slate-300">
-                Выбрать PDF
+                Выбрать PDF или DOCX
               </label>
               <input
                 key={organizationId}
                 type="file"
-                accept=".pdf,application/pdf"
+                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer"
               />
@@ -166,7 +166,7 @@ export default function HomePage() {
               disabled={!file || uploading}
               className="w-full py-2 px-4 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 rounded-lg text-sm font-medium transition-colors cursor-pointer"
             >
-              {uploading ? 'Индексация...' : 'Индексировать PDF'}
+              {uploading ? 'Индексация...' : 'Индексировать документ'}
             </button>
           </form>
 

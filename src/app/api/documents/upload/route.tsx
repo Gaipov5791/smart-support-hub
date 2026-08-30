@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { generateEmbeddings } from '@/lib/ai/embedding';
 import { UploadRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { splitTextIntoChunks } from '@/lib/utils/chunking';
+import { detectFileType, extractTextFromBuffer } from '@/lib/utils/extract-text';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -36,11 +37,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isPdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (!isPdf) {
+    const fileType = detectFileType(file);
+    if (!fileType) {
       return NextResponse.json(
-        { error: 'Поддерживаются только PDF-файлы' },
+        { error: 'Поддерживаются только PDF и DOCX файлы' },
         { status: 400 }
       );
     }
@@ -54,20 +54,11 @@ export async function POST(req: NextRequest) {
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-
-    // Подключаем напрямую обработчик библиотеки в обход инициализационного теста
-    // The package entry point runs a browser compatibility check during import.
-    // Use the server parser directly to avoid that check in the route.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
-      data: Buffer
-    ) => Promise<{ text: string }>;
-    const pdfData = await pdfParse(buffer);
-    const extractedText = pdfData.text;
+    const extractedText = await extractTextFromBuffer(buffer, fileType);
 
     if (!extractedText || !extractedText.trim()) {
       return NextResponse.json(
-        { error: 'Не удалось извлечь текст из PDF файла' },
+        { error: `Не удалось извлечь текст из ${fileType} файла` },
         { status: 400 }
       );
     }
@@ -102,7 +93,7 @@ export async function POST(req: NextRequest) {
     const document = await prisma.document.create({
       data: {
         title: file.name,
-        fileType: 'PDF',
+        fileType,
         organizationId,
       },
     });
@@ -139,7 +130,7 @@ export async function POST(req: NextRequest) {
       chunksCount: chunksText.length,
     });
   } catch (error: unknown) {
-    console.error('Ошибка при обработке PDF:', error);
+    console.error('Ошибка при обработке документа:', error);
     return NextResponse.json(
       { error: 'Внутренняя ошибка сервера при обработке файла' },
       { status: 500 }
