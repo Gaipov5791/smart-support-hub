@@ -11,12 +11,13 @@ generator client {
 }
 
 model Organization {
-  id        String       @id @default(uuid())
-  name      String
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
-  users     User[]
-  documents Document[]
+  id         String          @id @default(uuid())
+  name       String
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  users      User[]
+  documents  Document[]
+  chunks     DocumentChunk[]
   assistants Assistant[]
 }
 
@@ -24,6 +25,7 @@ model User {
   id             String       @id @default(uuid())
   email          String       @unique
   name           String?
+  passwordHash   String
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdAt      DateTime     @default(now())
@@ -41,15 +43,18 @@ model Document {
 }
 
 model DocumentChunk {
-  id         String                      @id @default(uuid())
-  documentId String
-  document   Document                    @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  content    String
-  metadata   Json?
-  embedding  Unsupported("vector(768)")?
-  createdAt  DateTime                    @default(now())
+  id             String                      @id @default(uuid())
+  documentId     String
+  document       Document                    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  content        String
+  metadata       Json?
+  embedding      Unsupported("vector(768)")?
+  createdAt      DateTime                    @default(now())
 
   @@index([documentId])
+  @@index([organizationId])
   // HNSW-индекс по embedding создаётся SQL-скриптом prisma/sql/add_vector_index.sql
 }
 

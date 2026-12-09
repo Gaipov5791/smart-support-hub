@@ -1,21 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { getSessionUser, unauthorized } from '@/lib/auth';
+import { withOrg } from '@/lib/with-org';
 
-// GET: Получить список всех документов организации
+export const runtime = 'nodejs';
+
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const organizationId = searchParams.get('organizationId') || 'demo-org-123';
+    const user = await getSessionUser(req);
+    if (!user) return unauthorized();
 
-    const documents = await prisma.document.findMany({
-      where: { organizationId },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        _count: {
-          select: { chunks: true },
+    const documents = await withOrg(user.organizationId, (tx) =>
+      tx.document.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          _count: {
+            select: { chunks: true },
+          },
         },
-      },
-    });
+      })
+    );
 
     return NextResponse.json({ documents });
   } catch (error: unknown) {
@@ -24,20 +28,28 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// DELETE: Каскадное удаление документа и его векторных чанков
 export async function DELETE(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const documentId = searchParams.get('id');
+    const user = await getSessionUser(req);
+    if (!user) return unauthorized();
 
+    const documentId = new URL(req.url).searchParams.get('id');
     if (!documentId) {
       return NextResponse.json({ error: 'ID документа обязателен' }, { status: 400 });
     }
 
-    // Векторы в DocumentChunk удалятся автоматически благодаря ON DELETE CASCADE в Prisma
-    await prisma.document.delete({
-      where: { id: documentId },
-    });
+    const deleted = await withOrg(user.organizationId, (tx) =>
+      tx.document.deleteMany({
+        where: {
+          id: documentId,
+          organizationId: user.organizationId,
+        },
+      })
+    );
+
+    if (deleted.count === 0) {
+      return NextResponse.json({ error: 'Документ не найден' }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {

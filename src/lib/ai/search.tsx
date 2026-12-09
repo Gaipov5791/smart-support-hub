@@ -1,5 +1,5 @@
-import { prisma } from '@/lib/prisma';
 import { generateEmbedding } from './embedding';
+import { withOrg } from '@/lib/with-org';
 
 export interface SearchResult {
   id: string;
@@ -24,30 +24,32 @@ export async function findSimilarChunks(
   const vectorString = `[${queryVector.join(',')}]`;
   const fetchLimit = Math.min(safeLimit * 3, 20);
 
-  const results = await prisma.$queryRaw<SearchResult[]>`
-    SELECT
-      id,
-      "documentId",
-      content,
-      similarity
-    FROM match_document_chunks_hybrid(
-      ${vectorString}::vector,
-      ${query},
-      ${organizationId},
-      ${fetchLimit}::int,
-      ${safeThreshold}::float
-    )
-  `;
+  return withOrg(organizationId, async (tx) => {
+    const results = await tx.$queryRaw<SearchResult[]>`
+      SELECT
+        id,
+        "documentId",
+        content,
+        similarity
+      FROM match_document_chunks_hybrid(
+        ${vectorString}::vector,
+        ${query},
+        ${organizationId},
+        ${fetchLimit}::int,
+        ${safeThreshold}::float
+      )
+    `;
 
-  const seen = new Set<string>();
-  const uniqueResults: SearchResult[] = [];
-  for (const result of results) {
-    const fingerprint = result.content.replace(/\s+/g, ' ').slice(0, 120);
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
-    uniqueResults.push(result);
-    if (uniqueResults.length >= safeLimit) break;
-  }
+    const seen = new Set<string>();
+    const uniqueResults: SearchResult[] = [];
+    for (const result of results) {
+      const fingerprint = result.content.replace(/\s+/g, ' ').slice(0, 120);
+      if (seen.has(fingerprint)) continue;
+      seen.add(fingerprint);
+      uniqueResults.push(result);
+      if (uniqueResults.length >= safeLimit) break;
+    }
 
-  return uniqueResults;
+    return uniqueResults;
+  });
 }

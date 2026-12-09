@@ -29,6 +29,7 @@ AS $$
     FROM "DocumentChunk" dc
     INNER JOIN "Document" d ON d.id = dc."documentId"
     WHERE d."organizationId" = match_organization_id
+      AND dc."organizationId" = match_organization_id
       AND dc.embedding IS NOT NULL
       AND 1 - (dc.embedding <=> query_embedding) >= match_threshold
     ORDER BY dc.embedding <=> query_embedding
@@ -52,6 +53,7 @@ AS $$
     FROM "DocumentChunk" dc
     INNER JOIN "Document" d ON d.id = dc."documentId"
     WHERE d."organizationId" = match_organization_id
+      AND dc."organizationId" = match_organization_id
       AND length(trim(query_text)) > 0
       AND plainto_tsquery('russian', query_text) <> ''::tsquery
       AND to_tsvector('russian', dc.content) @@ plainto_tsquery('russian', query_text)

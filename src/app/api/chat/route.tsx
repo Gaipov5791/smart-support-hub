@@ -7,6 +7,7 @@ import {
   toUIMessageStream,
 } from 'ai';
 import { findSimilarChunks } from '@/lib/ai/search';
+import { getSessionUser } from '@/lib/auth';
 import { ChatRateLimiter, getClientIp } from '@/lib/rate-limit';
 import type { ChatMessage, CitationSource } from '@/lib/ai/types';
 
@@ -67,15 +68,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const user = await getSessionUser(req);
+    if (!user) return jsonError('Требуется вход', 401);
+
     const body: unknown = await req.json();
     if (!body || typeof body !== 'object' || !('messages' in body)) {
       return jsonError('Некорректный формат запроса', 400);
     }
 
-    const { messages, organizationId = 'demo-org-123' } = body as {
-      messages: unknown;
-      organizationId?: unknown;
-    };
+    const { messages } = body as { messages: unknown };
     if (
       !Array.isArray(messages) ||
       messages.length === 0 ||
@@ -121,12 +122,7 @@ export async function POST(req: NextRequest) {
 
     let relevantChunks: Awaited<ReturnType<typeof findSimilarChunks>> = [];
     try {
-      relevantChunks = await findSimilarChunks(
-        lastUserText,
-        typeof organizationId === 'string' ? organizationId : 'demo-org-123',
-        4,
-        0.2
-      );
+      relevantChunks = await findSimilarChunks(lastUserText, user.organizationId, 4, 0.2);
     } catch (searchErr) {
       console.error('⚠️ Ошибка векторного поиска в Supabase:', searchErr);
     }

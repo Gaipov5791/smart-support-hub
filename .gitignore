@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# accidental npm output and copied agent skills
+/next
+/smart-support-hub@0.1.0
+.agents/
+.claude/
+.devin/
+.cursor/skills/

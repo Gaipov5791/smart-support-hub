@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/prisma';
 import { generateEmbeddings } from '@/lib/ai/embedding';
+import { getSessionUser, unauthorized } from '@/lib/auth';
 import { UploadRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { withOrg } from '@/lib/with-org';
 import { splitTextIntoChunks } from '@/lib/utils/chunking';
 import { detectFileType, extractTextFromBuffer } from '@/lib/utils/extract-text';
 
@@ -11,6 +12,18 @@ export const maxDuration = 120;
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const CHUNK_INSERT_BATCH_SIZE = 50;
+
+function isAiRateLimit(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    statusCode?: number;
+    message?: string;
+    lastError?: { statusCode?: number; message?: string };
+  };
+  if (candidate.statusCode === 429 || candidate.lastError?.statusCode === 429) return true;
+  const message = `${candidate.message ?? ''} ${candidate.lastError?.message ?? ''}`;
+  return /quota|rate limit|resource_exhausted/i.test(message);
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,18 +36,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const user = await getSessionUser(req);
+    if (!user) return unauthorized();
+
     const formData = await req.formData();
     const fileValue = formData.get('file');
-    const organizationIdValue = formData.get('organizationId');
     const file = fileValue instanceof File ? fileValue : null;
-    const organizationId =
-      typeof organizationIdValue === 'string' ? organizationIdValue.trim() : '';
 
-    if (!file || !organizationId) {
-      return NextResponse.json(
-        { error: 'Файл и organizationId обязательны' },
-        { status: 400 }
-      );
+    if (!file) {
+      return NextResponse.json({ error: 'Файл обязателен' }, { status: 400 });
     }
 
     const fileType = detectFileType(file);
@@ -63,15 +73,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await prisma.organization.upsert({
-      where: { id: organizationId },
-      update: {},
-      create: {
-        id: organizationId,
-        name: 'Демо Организация',
-      },
-    });
-
     const chunksText = splitTextIntoChunks(extractedText, {
       maxChunkSize: 800,
       overlap: 100,
@@ -88,17 +89,15 @@ export async function POST(req: NextRequest) {
       throw new Error('Количество эмбеддингов не совпадает с количеством чанков');
     }
 
-    // Интерактивные транзакции плохо живут с PgBouncer в transaction mode,
-    // поэтому создаём документ и батчим чанки, а при ошибке откатываем документ.
-    const document = await prisma.document.create({
-      data: {
-        title: file.name,
-        fileType,
-        organizationId,
-      },
-    });
+    const document = await withOrg(user.organizationId, async (tx) => {
+      const created = await tx.document.create({
+        data: {
+          title: file.name,
+          fileType,
+          organizationId: user.organizationId,
+        },
+      });
 
-    try {
       for (let i = 0; i < chunksText.length; i += CHUNK_INSERT_BATCH_SIZE) {
         const batchEnd = Math.min(i + CHUNK_INSERT_BATCH_SIZE, chunksText.length);
         const values = [];
@@ -110,19 +109,18 @@ export async function POST(req: NextRequest) {
           }
 
           values.push(
-            Prisma.sql`(gen_random_uuid(), ${document.id}, ${chunksText[chunkIndex]}, ${`[${embedding.join(',')}]`}::vector, NOW())`
+            Prisma.sql`(gen_random_uuid(), ${created.id}, ${user.organizationId}, ${chunksText[chunkIndex]}, ${`[${embedding.join(',')}]`}::vector, NOW())`
           );
         }
 
-        await prisma.$executeRaw`
-          INSERT INTO "DocumentChunk" ("id", "documentId", "content", "embedding", "createdAt")
+        await tx.$executeRaw`
+          INSERT INTO "DocumentChunk" ("id", "documentId", "organizationId", "content", "embedding", "createdAt")
           VALUES ${Prisma.join(values)};
         `;
       }
-    } catch (insertError) {
-      await prisma.document.delete({ where: { id: document.id } }).catch(() => undefined);
-      throw insertError;
-    }
+
+      return created;
+    }, { maxWait: 15_000, timeout: 120_000 });
 
     return NextResponse.json({
       success: true,
@@ -131,6 +129,12 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: unknown) {
     console.error('Ошибка при обработке документа:', error);
+    if (isAiRateLimit(error)) {
+      return NextResponse.json(
+        { error: 'Лимит Gemini на эмбеддинги исчерпан. Повторите через минуту.' },
+        { status: 429 }
+      );
+    }
     return NextResponse.json(
       { error: 'Внутренняя ошибка сервера при обработке файла' },
       { status: 500 }

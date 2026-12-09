@@ -12,34 +12,57 @@ interface Document {
 }
 
 interface Props {
-  organizationId: string;
   onDocumentDeleted?: () => void;
   refreshTrigger: number;
 }
 
-export function DocumentList({ organizationId, onDocumentDeleted, refreshTrigger }: Props) {
+export function DocumentList({ onDocumentDeleted, refreshTrigger }: Props) {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const fetchDocuments = async () => {
-    try {
-      setLoading(true);
-      const res = await fetch(`/api/documents?organizationId=${organizationId}`);
-      const data = await res.json();
-      if (data.documents) {
-        setDocuments(data.documents);
-      }
-    } catch (err) {
-      console.error('Ошибка загрузки списка документов:', err);
-    } finally {
-      setLoading(false);
-    }
+  const fetchDocuments = () => {
+    setLoading(true);
+    return fetch('/api/documents')
+      .then(async (res) => {
+        if (res.status === 401) return [];
+        const data = await res.json();
+        return Array.isArray(data.documents) ? data.documents : [];
+      })
+      .then((nextDocuments: Document[]) => {
+        setDocuments(nextDocuments);
+      })
+      .catch((err: unknown) => {
+        console.error('Ошибка загрузки списка документов:', err);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   };
 
   useEffect(() => {
-    fetchDocuments();
-  }, [organizationId, refreshTrigger]);
+    let cancelled = false;
+    fetch('/api/documents')
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res.status === 401) {
+          setDocuments([]);
+          return;
+        }
+        const data = await res.json();
+        if (cancelled) return;
+        setDocuments(Array.isArray(data.documents) ? data.documents : []);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) console.error('Ошибка загрузки списка документов:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTrigger]);
 
   const handleDelete = async (id: string) => {
     if (!confirm('Удалить этот документ и все его векторные чанки из базы знаний?')) return;
@@ -65,6 +88,7 @@ export function DocumentList({ organizationId, onDocumentDeleted, refreshTrigger
           Загруженные документы ({documents.length})
         </h3>
         <button
+          type="button"
           onClick={fetchDocuments}
           className="text-[10px] text-slate-400 hover:text-indigo-400 transition-colors"
         >
@@ -90,6 +114,7 @@ export function DocumentList({ organizationId, onDocumentDeleted, refreshTrigger
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => handleDelete(doc.id)}
                 disabled={deletingId === doc.id}
                 className="p-1 text-slate-400 hover:text-red-400 disabled:opacity-50 transition-colors cursor-pointer"

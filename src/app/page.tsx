@@ -1,17 +1,14 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import type { ChatMessage } from '@/lib/ai/types';
+import { DEMO_ACCOUNTS } from '@/lib/demo-accounts';
+import type { SessionUser } from '@/lib/session-user';
 import { DocumentList } from '@/components/DocumentList';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
-
-const DEMO_ORGANIZATIONS = [
-  { id: 'demo-org-123', name: 'Компания А' },
-  { id: 'company-b', name: 'Компания Б' },
-] as const;
 
 function getChatErrorMessage(error: Error) {
   const raw = error.message.trim();
@@ -25,23 +22,20 @@ function getChatErrorMessage(error: Error) {
 }
 
 export default function HomePage() {
-  const [organizationId, setOrganizationId] = useState<string>(DEMO_ORGANIZATIONS[0].id);
+  const [session, setSession] = useState<SessionUser | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [loggingInEmail, setLoggingInEmail] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [uploadResult, setUploadResult] = useState<{ documentId?: string; chunksCount?: number; error?: string } | null>(null);
-
-  const organizationIdRef = useRef(organizationId);
-  organizationIdRef.current = organizationId;
-  const selectedOrganization =
-    DEMO_ORGANIZATIONS.find((org) => org.id === organizationId) ?? DEMO_ORGANIZATIONS[0];
-
   const [input, setInput] = useState('');
+
   const chatTransport = useMemo(
     () =>
       new DefaultChatTransport({
         api: '/api/chat',
-        body: () => ({ organizationId: organizationIdRef.current }),
       }),
     []
   );
@@ -50,12 +44,60 @@ export default function HomePage() {
   });
   const isLoading = status === 'submitted' || status === 'streaming';
 
-  const handleOrganizationChange = (nextOrganizationId: string) => {
-    if (nextOrganizationId === organizationId) return;
-    setOrganizationId(nextOrganizationId);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/me')
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as { user?: SessionUser };
+        return data.user ?? null;
+      })
+      .then((user) => {
+        if (!cancelled) setSession(user);
+      })
+      .catch(() => {
+        if (!cancelled) setSession(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSessionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleLogin = async (email: string, password: string) => {
+    setLoggingInEmail(email);
+    setLoginError(null);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = (await res.json()) as { user?: SessionUser; error?: string };
+      if (!res.ok || !data.user) {
+        throw new Error(data.error || 'Не удалось войти');
+      }
+      setSession(data.user);
+      setMessages([]);
+      setUploadResult(null);
+      setFile(null);
+      setInput('');
+    } catch (err: unknown) {
+      setLoginError(err instanceof Error ? err.message : 'Не удалось войти');
+    } finally {
+      setLoggingInEmail(null);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setSession(null);
     setMessages([]);
     setUploadResult(null);
     setFile(null);
+    setInput('');
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -73,7 +115,7 @@ export default function HomePage() {
 
   const handleFileUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) return;
+    if (!file || !session) return;
 
     setUploading(true);
     setUploadResult(null);
@@ -81,7 +123,6 @@ export default function HomePage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('organizationId', organizationId);
 
       const res = await fetch('/api/documents/upload', {
         method: 'POST',
@@ -96,7 +137,7 @@ export default function HomePage() {
 
       setUploadResult(data);
       setFile(null);
-      setRefreshTrigger(prev => prev + 1);
+      setRefreshTrigger((prev) => prev + 1);
     } catch (err: unknown) {
       setUploadResult({
         error: err instanceof Error ? err.message : 'Ошибка при загрузке документа',
@@ -106,42 +147,64 @@ export default function HomePage() {
     }
   };
 
+  if (!sessionReady) {
+    return (
+      <main className="min-h-screen bg-slate-900 text-slate-400 grid place-items-center">
+        <p className="text-sm">Загрузка сессии...</p>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="min-h-screen bg-slate-900 text-slate-100 grid place-items-center p-4">
+        <section className="w-full max-w-md bg-slate-800 p-6 rounded-2xl border border-slate-700 shadow-xl space-y-4">
+          <h1 className="text-xl font-bold text-white">Smart Support Hub</h1>
+          <p className="text-sm text-slate-400 leading-relaxed">
+            Войдите под демо-пользователем. Организация берётся из учётной записи, а не из запроса.
+          </p>
+          <div className="space-y-2">
+            {DEMO_ACCOUNTS.map((account) => (
+              <button
+                key={account.email}
+                type="button"
+                disabled={loggingInEmail !== null}
+                onClick={() => handleLogin(account.email, account.password)}
+                className="w-full text-left px-4 py-3 rounded-xl border border-slate-700 bg-slate-900/60 hover:border-indigo-500 disabled:opacity-60 cursor-pointer"
+              >
+                <span className="block text-sm font-semibold text-white">
+                  {loggingInEmail === account.email ? 'Вход...' : `Войти как ${account.organizationName}`}
+                </span>
+                <span className="block text-[11px] text-slate-500 mt-1">
+                  {account.email} · {account.password}
+                </span>
+              </button>
+            ))}
+          </div>
+          {loginError && (
+            <p className="text-xs text-red-300 bg-red-900/40 border border-red-800 rounded-lg px-3 py-2">
+              {loginError}
+            </p>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-slate-900 text-slate-100 p-4 md:p-8">
       <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6">
-        
-        {/* Левая колонка: Загрузка документов */}
         <section className="md:col-span-1 bg-slate-800 p-6 rounded-2xl border border-slate-700 h-fit space-y-4 shadow-xl">
           <h2 className="text-xl font-bold text-indigo-400">База знаний</h2>
           <p className="text-slate-400 text-xs leading-relaxed">
             Загрузите PDF или DOCX инструкцию / регламент. Система нарежет текст на чанки, сгенерирует векторы через Gemini и сохранит их в Supabase pgvector.
           </p>
 
-          <div className="space-y-2">
-            <label className="block text-sm font-medium text-slate-300">
-              Организация
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {DEMO_ORGANIZATIONS.map((org) => {
-                const isActive = org.id === organizationId;
-                return (
-                  <button
-                    key={org.id}
-                    type="button"
-                    onClick={() => handleOrganizationChange(org.id)}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
-                      isActive
-                        ? 'bg-indigo-600 border-indigo-500 text-white'
-                        : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500'
-                    }`}
-                  >
-                    {org.name}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-slate-500">
-              База знаний: <span className="text-slate-300">{selectedOrganization.name}</span>
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-slate-300">Организация</p>
+            <p className="text-xs text-slate-400">
+              {session.organizationName}
+              <span className="text-slate-500"> · {session.email}</span>
             </p>
           </div>
 
@@ -151,7 +214,7 @@ export default function HomePage() {
                 Выбрать PDF или DOCX
               </label>
               <input
-                key={organizationId}
+                key={session.id}
                 type="file"
                 accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -159,7 +222,7 @@ export default function HomePage() {
               />
             </div>
 
-            <DocumentList organizationId={organizationId} refreshTrigger={refreshTrigger} />
+            <DocumentList refreshTrigger={refreshTrigger} />
 
             <button
               type="submit"
@@ -184,16 +247,19 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Правая колонка: AI RAG Чат с цитированием */}
         <section className="md:col-span-2 bg-slate-800 rounded-2xl border border-slate-700 flex flex-col h-[750px] shadow-xl overflow-hidden">
-          <header className="p-4 border-b border-slate-700 bg-slate-800/80 backdrop-blur flex justify-between items-center">
+          <header className="p-4 border-b border-slate-700 bg-slate-800/80 backdrop-blur flex justify-between items-center gap-3">
             <div>
               <h1 className="text-lg font-bold text-white">Smart Support Hub</h1>
               <p className="text-xs text-slate-400">RAG с поддержкой Citations & Sources</p>
             </div>
-            <span className="px-2.5 py-1 text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
-              Live Stream
-            </span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-300 border border-slate-600 rounded-full hover:text-white hover:border-slate-400 cursor-pointer"
+            >
+              Выйти
+            </button>
           </header>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -293,7 +359,6 @@ export default function HomePage() {
             </div>
           </form>
         </section>
-
       </div>
     </main>
   );
